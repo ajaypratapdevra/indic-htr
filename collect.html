@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capture Handwriting</title>
+<style>
+  :root { --bg:#faf8f4; --fg:#1d1b18; --muted:#6b665d; --card:#fff; --line:#e3ded3; --accent:#c2410c; --bad:#b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161513; --fg:#f1ede6; --muted:#a39d91; --card:#1f1d1a; --line:#37332d; --accent:#fb923c; --bad:#f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, "Noto Sans Devanagari", "Noto Sans Gurmukhi", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  p.sub, .meta { color: var(--muted); font-size: .9rem; }
+  p.sub { margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; align-items:center; }
+  button, label.btn { background: var(--fg); color: var(--bg); border: 0; border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+  button.small { padding: 4px 10px; font-size: .85rem; }
+  input[type=file] { display:none; }
+  select, input[type=number], input[type=text] { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg); }
+  input[type=number] { width: 4.5rem; }
+  ol#prompts { font-size: 1.6rem; line-height: 2.1; padding-left: 2rem; margin: 8px 0 0; }
+  .item { display:grid; grid-template-columns: 1fr auto; gap:6px 8px; padding:10px 0; border-top:1px solid var(--line); align-items:center; }
+  .item:first-child { border-top:0; }
+  .item img { grid-column: 1 / -1; max-width:100%; max-height:72px; object-fit:contain; object-position:left; background:#fff; border-radius:4px; }
+  .item input[type=text] { width:100%; font-size:1.25rem; }
+  .item input.unknown { border-color: var(--bad); }
+  .warn { color: var(--bad); font-size:.9rem; margin-top:8px; }
+  #msg, #saveMsg { color: var(--muted); font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Capture handwriting</h1>
+  <p class="sub">Builds a labelled dataset of your real handwriting, in your browser. Nothing is uploaded.</p>
+
+  <div class="card">
+    <h2>1. Write these lines on paper</h2>
+    <div class="meta">One prompt per line, in order, with a clear gap between lines. Use a dark pen on plain or lightly ruled paper. You can write something else: just fix the text in step 3.</div>
+    <div class="row">
+      <label>Language <select id="lang"><option value="both">Hindi + Punjabi</option><option value="hi">Hindi</option><option value="pa">Punjabi</option></select></label>
+      <label>Lines <input id="nlines" type="number" min="3" max="14" value="8"></label>
+      <button id="newPrompts" class="ghost">New prompts</button>
+    </div>
+    <ol id="prompts"></ol>
+  </div>
+
+  <div class="card">
+    <h2>2. Photograph the page</h2>
+    <div class="meta">Even light, no strong shadow, whole page in view, phone held flat above the paper. Different pens, papers and lighting across pages make the model more robust.</div>
+    <div class="row"><label class="btn">Choose photo<input id="photo" type="file" accept="image/*"></label><span id="msg"></span></div>
+  </div>
+
+  <div class="card" id="review" style="display:none">
+    <h2>3. Check each line</h2>
+    <div class="meta">Each crop is paired with the prompt in order. Fix the text to exactly what you wrote. Remove crops that are not a line of writing; the prompts re-pair automatically.</div>
+    <div id="rows"></div>
+    <div class="warn" id="warn"></div>
+    <div class="row"><button id="savePage">Save this page</button><span id="saveMsg"></span></div>
+  </div>
+
+  <div class="card">
+    <h2>Your dataset</h2>
+    <div id="stats" class="meta">Nothing saved yet.</div>
+    <div class="meta">Aim for 20+ pages (150 to 300 lines). Your saved pages stay in this browser until you delete them.</div>
+    <div class="row"><button id="dl" class="ghost">Download .zip</button><button id="wipe" class="ghost">Delete everything</button></div>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="scan.js"></script>
+<script>
+const CORPUS = {"hi": ["मैं", "तुम", "हम", "आप", "वह", "यह", "भारत", "देश", "घर", "स्कूल", "किताब", "पानी", "खाना", "दोस्त", "परिवार", "माँ", "पिता", "भाई", "बहन", "शहर", "गाँव", "सड़क", "बाज़ार", "दुकान", "काम", "समय", "दिन", "रात", "सुबह", "शाम", "आज", "कल", "अच्छा", "बड़ा", "छोटा", "नया", "पुराना", "सुंदर", "तेज़", "धीरे", "बहुत", "थोड़ा", "कुछ", "सब", "कोई", "क्या", "कैसे", "कब", "कहाँ", "क्यों", "कौन", "है", "हैं", "था", "थी", "थे", "हूँ", "करना", "जाना", "आना", "देखना", "सुनना", "बोलना", "पढ़ना", "लिखना", "खेलना", "चलना", "रुकना", "सोचना", "समझना", "मदद", "प्यार", "खुशी", "दुख", "सपना", "ज़िंदगी", "दुनिया", "आसमान", "धरती", "सूरज", "चाँद", "तारे", "हवा", "आग", "पेड़", "फूल", "फल", "नदी", "पहाड़", "समुद्र", "जंगल", "मौसम", "बारिश", "सर्दी", "गर्मी", "विद्यालय", "विश्वविद्यालय", "शिक्षक", "विद्यार्थी", "परीक्षा", "प्रश्न", "उत्तर", "भाषा", "हिंदी", "अंग्रेज़ी", "कंप्यूटर", "मोबाइल", "इंटरनेट", "तकनीक", "विज्ञान", "गणित", "इतिहास", "भूगोल", "संस्कृति", "त्योहार", "दिवाली", "होली", "संगीत", "खेल", "क्रिकेट", "फ़िल्म", "कहानी", "कविता", "लेखक", "अख़बार", "समाचार", "सरकार", "नागरिक", "अधिकार", "कर्तव्य", "स्वतंत्रता", "एकता", "शांति", "मेहनत", "सफलता", "विश्वास", "ज्ञान", "अनुभव", "प्रयास", "धन्यवाद", "नमस्ते", "स्वागत", "कृपया", "माफ़ कीजिए", "बधाई", "शुभकामनाएँ", "अस्पताल", "डॉक्टर", "दवाई", "स्वास्थ्य", "रेलगाड़ी", "बस", "हवाई जहाज़", "टिकट", "यात्रा", "होटल", "कमरा", "चाय", "दूध", "रोटी", "चावल", "दाल", "सब्ज़ी", "मिठाई"], "pa": ["ਮੈਂ", "ਤੂੰ", "ਤੁਸੀਂ", "ਅਸੀਂ", "ਉਹ", "ਇਹ", "ਭਾਰਤ", "ਪੰਜਾਬ", "ਦੇਸ਼", "ਘਰ", "ਸਕੂਲ", "ਕਿਤਾਬ", "ਪਾਣੀ", "ਖਾਣਾ", "ਦੋਸਤ", "ਪਰਿਵਾਰ", "ਮਾਂ", "ਪਿਤਾ", "ਭਰਾ", "ਭੈਣ", "ਸ਼ਹਿਰ", "ਪਿੰਡ", "ਸੜਕ", "ਬਾਜ਼ਾਰ", "ਦੁਕਾਨ", "ਕੰਮ", "ਸਮਾਂ", "ਦਿਨ", "ਰਾਤ", "ਸਵੇਰ", "ਸ਼ਾਮ", "ਅੱਜ", "ਕੱਲ੍ਹ", "ਚੰਗਾ", "ਵੱਡਾ", "ਛੋਟਾ", "ਨਵਾਂ", "ਪੁਰਾਣਾ", "ਸੋਹਣਾ", "ਤੇਜ਼", "ਹੌਲੀ", "ਬਹੁਤ", "ਥੋੜ੍ਹਾ", "ਕੁਝ", "ਸਭ", "ਕੋਈ", "ਕੀ", "ਕਿਵੇਂ", "ਕਦੋਂ", "ਕਿੱਥੇ", "ਕਿਉਂ", "ਕੌਣ", "ਹੈ", "ਹਨ", "ਸੀ", "ਸਨ", "ਹਾਂ", "ਕਰਨਾ", "ਜਾਣਾ", "ਆਉਣਾ", "ਦੇਖਣਾ", "ਸੁਣਨਾ", "ਬੋਲਣਾ", "ਪੜ੍ਹਨਾ", "ਲਿਖਣਾ", "ਖੇਡਣਾ", "ਚੱਲਣਾ", "ਰੁਕਣਾ", "ਸੋਚਣਾ", "ਸਮਝਣਾ", "ਮਦਦ", "ਪਿਆਰ", "ਖੁਸ਼ੀ", "ਦੁੱਖ", "ਸੁਪਨਾ", "ਜ਼ਿੰਦਗੀ", "ਦੁਨੀਆ", "ਅਸਮਾਨ", "ਧਰਤੀ", "ਸੂਰਜ", "ਚੰਨ", "ਤਾਰੇ", "ਹਵਾ", "ਅੱਗ", "ਰੁੱਖ", "ਫੁੱਲ", "ਫਲ", "ਦਰਿਆ", "ਪਹਾੜ", "ਸਮੁੰਦਰ", "ਜੰਗਲ", "ਮੌਸਮ", "ਮੀਂਹ", "ਸਰਦੀ", "ਗਰਮੀ", "ਵਿਦਿਆਲਾ", "ਯੂਨੀਵਰਸਿਟੀ", "ਅਧਿਆਪਕ", "ਵਿਦਿਆਰਥੀ", "ਪ੍ਰੀਖਿਆ", "ਸਵਾਲ", "ਜਵਾਬ", "ਭਾਸ਼ਾ", "ਪੰਜਾਬੀ", "ਅੰਗਰੇਜ਼ੀ", "ਕੰਪਿਊਟਰ", "ਮੋਬਾਈਲ", "ਇੰਟਰਨੈੱਟ", "ਤਕਨੀਕ", "ਵਿਗਿਆਨ", "ਗਣਿਤ", "ਇਤਿਹਾਸ", "ਭੂਗੋਲ", "ਸੱਭਿਆਚਾਰ", "ਤਿਉਹਾਰ", "ਵਿਸਾਖੀ", "ਲੋਹੜੀ", "ਦੀਵਾਲੀ", "ਸੰਗੀਤ", "ਖੇਡ", "ਕ੍ਰਿਕਟ", "ਫ਼ਿਲਮ", "ਕਹਾਣੀ", "ਕਵਿਤਾ", "ਲੇਖਕ", "ਅਖ਼ਬਾਰ", "ਖ਼ਬਰਾਂ", "ਸਰਕਾਰ", "ਨਾਗਰਿਕ", "ਅਧਿਕਾਰ", "ਫ਼ਰਜ਼", "ਆਜ਼ਾਦੀ", "ਏਕਤਾ", "ਸ਼ਾਂਤੀ", "ਮਿਹਨਤ", "ਸਫਲਤਾ", "ਵਿਸ਼ਵਾਸ", "ਗਿਆਨ", "ਤਜਰਬਾ", "ਕੋਸ਼ਿਸ਼", "ਧੰਨਵਾਦ", "ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ", "ਜੀ ਆਇਆਂ ਨੂੰ", "ਕਿਰਪਾ ਕਰਕੇ", "ਮਾਫ਼ ਕਰਨਾ", "ਵਧਾਈ", "ਸ਼ੁਭਕਾਮਨਾਵਾਂ", "ਹਸਪਤਾਲ", "ਡਾਕਟਰ", "ਦਵਾਈ", "ਸਿਹਤ", "ਰੇਲਗੱਡੀ", "ਬੱਸ", "ਹਵਾਈ ਜਹਾਜ਼", "ਟਿਕਟ", "ਸਫ਼ਰ", "ਹੋਟਲ", "ਕਮਰਾ", "ਚਾਹ", "ਦੁੱਧ", "ਰੋਟੀ", "ਚੌਲ", "ਦਾਲ", "ਸਬਜ਼ੀ", "ਮਿਠਾਈ", "ਲੱਸੀ", "ਸਰ੍ਹੋਂ ਦਾ ਸਾਗ", "ਖੇਤ", "ਕਿਸਾਨ", "ਫ਼ਸਲ", "ਟਰੈਕਟਰ"]};
+const CROP_MAX_H = 160;
+const $ = id => document.getElementById(id);
+let prompts = [], rows = [], items = [], charset = null, memoryOnly = false;
+
+// ------------------------------------------------------------------ storage (IndexedDB, falls back to memory)
+const store = {
+  db: null,
+  open() { return new Promise((res, rej) => { const r = indexedDB.open("htr-capture", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("lines", { keyPath: "id" });
+    r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error); }); },
+  tx(mode) { return this.db.transaction("lines", mode).objectStore("lines"); },
+  all() { return new Promise((res, rej) => { const q = this.tx("readonly").getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
+  put(item) { return new Promise((res, rej) => { const q = this.tx("readwrite").put(item); q.onsuccess = () => res(); q.onerror = () => rej(q.error); }); },
+  clear() { return new Promise((res, rej) => { const q = this.tx("readwrite").clear(); q.onsuccess = () => res(); q.onerror = () => rej(q.error); }); },
+};
+
+// line segmentation, deskew, ruled-line removal: shared with the demo (scan.js)
+const pick = a => a[Math.floor(Math.random() * a.length)];
+function makePrompts() {
+  const n = Math.max(3, Math.min(14, +$("nlines").value || 8)), lang = $("lang").value;
+  prompts = [];
+  for (let i = 0; i < n; i++) {
+    const l = lang === "both" ? (i % 2 ? "pa" : "hi") : lang, words = [], k = 2 + Math.floor(Math.random() * 2);
+    for (let guard = 0; words.length < k && guard < 50; guard++) { const w = pick(CORPUS[l]); if (w.length <= 14 && !words.includes(w)) words.push(w); }
+    prompts.push(words.join(" "));
+  }
+  $("prompts").replaceChildren(...prompts.map(p => { const li = document.createElement("li"); li.textContent = p; return li; }));
+}
+
+// ------------------------------------------------------------------ photo -> reviewable crops
+function unknownChars(text) { return charset ? [...text].filter(c => !charset.has(c)) : []; }
+function refreshRows() {
+  let k = 0;
+  rows.forEach(r => {
+    if (!r.edited) r.input.value = prompts[k] ?? "";
+    k++;
+    const bad = unknownChars(r.input.value);
+    r.input.classList.toggle("unknown", bad.length > 0);
+    r.input.title = bad.length ? "Not in the model's character set: " + bad.join(" ") : "";
+  });
+  const w = [];
+  if (rows.length !== prompts.length) w.push(`Found ${rows.length} lines but there are ${prompts.length} prompts. Remove wrong crops or fix the text.`);
+  if (rows.some(r => unknownChars(r.input.value).length)) w.push("Red boxes contain characters the model cannot learn yet; they will be skipped in training.");
+  $("warn").textContent = w.join(" ");
+}
+function addRow(canvas) {
+  const wrap = document.createElement("div"); wrap.className = "item";
+  const img = document.createElement("img"); img.src = canvas.toDataURL(); img.alt = "line crop";
+  const input = document.createElement("input"); input.type = "text";
+  const del = document.createElement("button"); del.className = "ghost small"; del.textContent = "Remove";
+  wrap.append(img, input, del); $("rows").append(wrap);
+  const row = { canvas, input, wrap, edited: false };
+  input.oninput = () => { row.edited = true; refreshRows(); };
+  del.onclick = () => { rows = rows.filter(r => r !== row); wrap.remove(); refreshRows(); };
+  rows.push(row);
+}
+$("photo").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const L = layoutPage(img), boxes = L.boxes;
+    $("rows").replaceChildren(); rows = [];
+    boxes.forEach(b => {
+      // save exactly the region the recogniser will look at (ruled lines ignored when measuring the ink box)
+      const { crop, sw, sh, rule } = cropLine(L, b), pre = preprocessLine(crop, sw, sh, rule);
+      if (!pre) return;
+      const g = pre.region, k = Math.min(1, CROP_MAX_H / g.cropH), c = document.createElement("canvas");
+      c.width = Math.round(g.cw * k); c.height = Math.round(g.cropH * k);
+      const t2 = c.getContext("2d"); t2.fillStyle = "#f0f0f0"; t2.fillRect(0, 0, c.width, c.height);
+      t2.drawImage(crop, -g.left * k, -g.top * k, sw * k, sh * k);
+      addRow(c);
+    });
+    $("msg").textContent = boxes.length ? `${boxes.length} lines found` : "No lines found. Try a sharper photo with even lighting.";
+    $("review").style.display = boxes.length ? "" : "none"; $("saveMsg").textContent = "";
+    refreshRows();
+  };
+  img.src = URL.createObjectURL(f); e.target.value = "";
+};
+
+// ------------------------------------------------------------------ saving and export
+const pad = (n, w) => String(n).padStart(w, "0");
+const toBlob = c => new Promise(res => c.toBlob(res, "image/png"));
+function updateStats() {
+  const pages = new Set(items.map(i => i.page)).size;
+  $("stats").textContent = items.length ? `${items.length} lines on ${pages} pages saved${memoryOnly ? " (this tab only: storage unavailable)" : ""}.` : "Nothing saved yet.";
+}
+$("savePage").onclick = async () => {
+  $("savePage").disabled = true; $("saveMsg").textContent = "Saving…";
+  const page = items.reduce((m, i) => Math.max(m, i.page), 0) + 1; let n = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const text = rows[i].input.value.normalize("NFC").replace(/[\t\r\n]+/g, " ").trim();
+    if (!text) continue;
+    const item = { id: `p${pad(page, 3)}_l${pad(i + 1, 2)}`, page, text, blob: await toBlob(rows[i].canvas) };
+    if (!memoryOnly) { try { await store.put(item); } catch (_) { memoryOnly = true; } }
+    items.push(item); n++;
+  }
+  $("savePage").disabled = false; $("saveMsg").textContent = `Saved ${n} lines as page ${page}.`;
+  rows = []; $("rows").replaceChildren(); $("review").style.display = "none"; $("msg").textContent = "";
+  makePrompts(); updateStats();
+};
+$("dl").onclick = async () => {
+  if (!items.length) { $("stats").textContent = "Nothing to download yet."; return; }
+  const zip = new JSZip(), sorted = [...items].sort((a, b) => a.id.localeCompare(b.id));
+  sorted.forEach(i => zip.file(i.id + ".png", i.blob));
+  zip.file("labels.tsv", sorted.map(i => `${i.id}.png\t${i.text}\n`).join(""));
+  const url = URL.createObjectURL(await zip.generateAsync({ type: "blob" })), a = document.createElement("a");
+  a.href = url; a.download = "handwriting_dataset.zip"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+};
+$("wipe").onclick = async () => {
+  if (!items.length || !confirm(`Delete all ${items.length} saved lines?`)) return;
+  if (!memoryOnly) { try { await store.clear(); } catch (_) {} }
+  items = []; updateStats();
+};
+$("newPrompts").onclick = makePrompts; $("lang").onchange = makePrompts; $("nlines").onchange = makePrompts;
+
+(async () => {
+  makePrompts();
+  try { const meta = await (await fetch("charset.json")).json(); charset = new Set(meta.chars); if (meta.img_h) IMG_H = meta.img_h; } catch (_) {}   // optional: flags characters the model cannot learn
+  try { await store.open(); items = await store.all(); } catch (_) { memoryOnly = true; }
+  updateStats();
+})();
+window.__capture = { segmentLines, grayOf };
+</script>
+</body>
+</html>

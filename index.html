@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indic Handwriting Reader</title>
+<style>
+  :root { --bg:#faf8f4; --fg:#1d1b18; --muted:#6b665d; --card:#fff; --line:#e3ded3; --accent:#c2410c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161513; --fg:#f1ede6; --muted:#a39d91; --card:#1f1d1a; --line:#37332d; --accent:#fb923c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, "Noto Sans Devanagari", "Noto Sans Gurmukhi", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  p.sub { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  canvas { width: 100%; height: 180px; background: #fff; border: 1px dashed var(--line); border-radius: 8px; touch-action: none; display:block; cursor: crosshair; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; align-items:center; }
+  button, label.btn { background: var(--fg); color: var(--bg); border: 0; border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; }
+  button.ghost, label.btn.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+  input[type=file] { display:none; }
+  #result { font-size: 1.8rem; min-height: 2.6rem; word-break: break-word; }
+  .meta { color: var(--muted); font-size: .85rem; }
+  #status, #pageStatus { color: var(--muted); font-size: .9rem; }
+  #preview { max-width:100%; image-rendering: pixelated; border:1px solid var(--line); border-radius:6px; margin-top:8px; display:none; }
+  details { margin-top: 8px; color: var(--muted); font-size:.85rem; }
+  .line { display:grid; grid-template-columns: 1fr; gap:4px; padding:10px 0; border-top:1px solid var(--line); }
+  .line:first-child { border-top:0; }
+  .line img { max-width:100%; max-height:64px; object-fit:contain; object-position:left; border-radius:4px; background:#fff; }
+  .line .txt { font-size:1.4rem; word-break:break-word; min-height:1.8rem; }
+  .line.junk { display:none; }
+  #clean { white-space: pre-wrap; font-size:1.6rem; line-height:1.9; padding:14px 16px; margin-top:14px; border:1px solid var(--accent); border-radius:10px; min-height:2rem; }
+  #clean:empty { display:none; }
+  .tune { display:flex; gap:18px; flex-wrap:wrap; align-items:center; margin-top:10px; color: var(--muted); font-size:.85rem; }
+  .tune input[type=range] { vertical-align: middle; width:120px; }
+  mark { background: color-mix(in srgb, var(--accent) 25%, transparent); color: inherit; border-radius:3px; }
+  .raw { color: var(--muted); font-size:.8rem; }
+  .line .txt.empty { color: var(--muted); font-size:.9rem; }
+  .samples { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; align-items:center; }
+  .samples .lbl { color: var(--muted); font-size:.85rem; }
+  .chip { background: transparent; color: var(--fg); border:1px solid var(--line); border-radius:999px; padding:4px 12px; font-size:.9rem; }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  .truth { color: var(--muted); font-size:.85rem; margin-top:2px; }
+  .truth b { font-weight:600; }
+  .badges { display:flex; gap:6px; flex-wrap:wrap; margin: 0 0 18px; }
+  .badge { font-size:.75rem; border:1px solid var(--line); border-radius:6px; padding:2px 8px; color: var(--muted); }
+  .how { color: var(--muted); font-size:.9rem; }
+  .how li { margin: 4px 0; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Indic Handwriting Reader</h1>
+  <p class="sub">Hindi (Devanagari) and Punjabi (Gurmukhi) handwriting recognition. Runs entirely in your browser, nothing is uploaded.</p>
+  <div class="badges">
+    <span class="badge">CRNN + CTC, trained from scratch</span><span class="badge" id="b-params">1.4M params</span>
+    <span class="badge" id="b-size">1.4 MB int8 ONNX</span><span class="badge">no server, no API</span>
+  </div>
+
+  <div class="card">
+    <h2>Scan a page</h2>
+    <div class="meta">Photograph or scan a page with dark writing on light paper. Lines are found automatically and read one by one.</div>
+    <div class="row">
+      <label class="btn">Choose a page photo<input id="pagefile" type="file" accept="image/*"></label>
+      <button id="copyAll" class="ghost" style="display:none">Copy all text</button>
+      <span id="pageStatus"></span>
+    </div>
+    <label class="meta" style="display:block;margin-top:8px"><input type="checkbox" id="clean-on" checked> Clean up Hindi output (split words that were read glued together, drop one stray letter; highlighted in the line view)</label>
+    <label class="meta" style="display:block;margin-top:4px"><input type="checkbox" id="suggest"> Suggest word corrections for Hindi (experimental, off by default: it helps on common words but can change names and rare words)</label>
+    <div class="samples"><span class="lbl">No page handy? Try a sample:</span>
+      <button class="chip" data-page="page_hi.jpg">Hindi page</button>
+      <button class="chip" data-page="page_pa.jpg">Punjabi page</button></div>
+    <div class="tune">
+      <label><input type="checkbox" id="erase"> Erase ruled lines before reading (try this if lines cut through the letters)</label>
+      <label>Word spacing <input type="range" id="gap" min="3" max="12" step="0.5" value="6.5"> <span id="gapv">6.5</span> <span>(lower = more spaces)</span></label>
+    </div>
+    <div id="clean"></div>
+    <details id="detail"><summary>Line-by-line view (what the model saw)</summary><div id="lines"></div></details>
+  </div>
+
+  <div class="card">
+    <h2>Single line</h2>
+    <canvas id="pad" aria-label="Drawing area"></canvas>
+    <div class="row">
+      <button id="read">Read it</button>
+      <button id="clear" class="ghost">Clear</button>
+      <label class="btn ghost">Upload a photo of one line<input id="file" type="file" accept="image/*"></label>
+      <span id="status">Loading model…</span>
+    </div>
+    <div class="samples"><span class="lbl">Or try a sample line:</span><span id="lineChips"></span></div>
+    <div style="margin-top:12px">
+      <div class="meta">Transcription</div>
+      <div id="result"></div>
+      <div class="meta" id="timing"></div>
+      <div class="truth" id="truth"></div>
+      <details><summary>What the model sees</summary><img id="preview" alt="Preprocessed input"></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>How it works</h2>
+    <ol class="how">
+      <li><b>Page to lines:</b> adaptive threshold, then a horizontal ink-projection profile finds each text line.</li>
+      <li><b>Line to features:</b> lighting is flattened, the ink box is cropped and scaled to 32 px high.</li>
+      <li><b>Recogniser:</b> 5-block CNN, 2-layer BiLSTM, CTC loss, greedy decoding. 158 classes, int8 ONNX run by onnxruntime-web.</li>
+      <li><b>Training data:</b> synthetic handwriting-style lines (shaped fonts, jitter, warps, paper, shadows), no pretrained weights.</li>
+    </ol>
+    <p class="meta" id="honest">Honest limits: accuracy on synthetic test lines is high (0.6% CER); on real handwritten Hindi words it is about 13.6% CER, and Punjabi has no real training data yet. Draw or upload your own and see.</p>
+    <p class="meta"><a href="https://github.com/ajaypratapdevra/indic-htr">Source, training code and results</a></p>
+  </div>
+</main>
+
+<script src="ort/ort.wasm.min.js"></script>
+<script src="scan.js"></script>
+<script src="nlp.js"></script>
+<script>
+const MODEL_URL = "model.int8.onnx", FALLBACK_URL = "model.onnx", CHARSET_URL = "charset.json";
+let session = null, chars = [];
+ort.env.wasm.wasmPaths = new URL("ort/", location.href).href; ort.env.wasm.numThreads = 1;   // single thread: works on any static host, no special headers
+const $ = id => document.getElementById(id);
+
+let lastPage = null;
+async function scanPage(img) {
+  const status = $("pageStatus"), list = $("lines");
+  list.textContent = ""; $("copyAll").style.display = "none"; $("clean").textContent = ""; lastPage = img;
+  status.textContent = "Straightening and finding lines…";
+  await new Promise(r => setTimeout(r, 30));
+  const L = layoutPage(img);
+  if (!L.boxes.length) { status.textContent = "No text lines found. Try a sharper photo with even lighting."; return; }
+  const rows = [], t0 = performance.now();
+  for (let i = 0; i < L.boxes.length; i++) {
+    status.textContent = `Reading line ${i + 1} of ${L.boxes.length}…`;
+    const b = L.boxes[i], { crop, sw, sh, rule } = cropLine(L, b);
+    const res = await recogniseSource(crop, sw, sh, rule);
+    const textW = b.text1 - b.text0 + 1, textH = b.band[1] - b.band[0] + 1;
+    // junk = stray marks, dotted ruled lines, fragments: not letters, or the recogniser is mostly guessing (mean
+    // character confidence < 0.5; real lines measured 0.6 to 0.98, junk lines 0.3 to 0.4)
+    const junk = !res || looksLikeJunk(res.text) || res.conf < 0.5 || (res.text.replace(/ /g, "").length <= 1 && textW < 1.5 * textH);
+    rows.push({ i, b, crop, res, junk });
+  }
+  // A page is normally in one script: let the lines vote, and re-read doubtful lines in the winning script.
+  const live = rows.filter(r => !r.junk);
+  const vote = live.reduce((a, r) => a + (r.res.scores.d - r.res.scores.g), 0);
+  const pageScript = live.length ? (vote >= 0 ? "d" : "g") : null;
+  live.forEach(r => { if (Math.abs(r.res.scores.d - r.res.scores.g) < 20 && r.res.script !== pageScript) { const d = r.res.decode(pageScript); r.res.text = d.text; r.res.words = d.words; r.res.script = pageScript; } });
+  const useNlp = $("suggest").checked, useClean = $("clean-on").checked; if (useNlp || useClean) await nlpLoad();
+  rows.forEach(r => {
+    if (r.junk) return;
+    r.show = r.res.text; r.html = null;
+    if (useClean && r.res.script === "d") {
+      const cl = nlpClean(r.res.text);
+      if (cl.changed.length) {
+        r.show = cl.text;
+        let html = r.res.text;
+        cl.changed.forEach(c => { html = html.replace(c.from, `<mark title="read as ${c.from}">${c.to}</mark>`); });
+        r.html = html; r.cleaned = true;
+      }
+    }
+    if (!r.cleaned && useNlp && r.res.script === "d") {
+      const sg = nlpSuggest(r.res.words);
+      if (sg.changed.length) {
+        r.show = sg.text;
+        r.html = sg.text.split(" ").map((w, k) => (r.res.words[k] && r.res.words[k].text !== w) ? `<mark title="read as ${r.res.words[k].text}">${w}</mark>` : w).join(" ");
+      }
+    }
+  });
+  const kept = rows.filter(r => !r.junk);
+  const pitch = kept.slice(1).map((r, k) => (r.b.band[0] + r.b.band[1]) / 2 - (kept[k].b.band[0] + kept[k].b.band[1]) / 2).sort((p, q) => p - q);
+  const med = pitch.length ? pitch[Math.floor(pitch.length / 2)] : 0, texts = [];
+  kept.forEach((r, k) => {   // a vertical gap much larger than the normal line pitch is a paragraph break
+    if (k > 0 && med && (r.b.band[0] + r.b.band[1]) / 2 - (kept[k-1].b.band[0] + kept[k-1].b.band[1]) / 2 > 1.7 * med) texts.push("");
+    texts.push(r.show);
+  });
+  rows.forEach(r => {
+    const row = document.createElement("div"); row.className = "line" + (r.junk ? " junk" : "");
+    const thumb = document.createElement("img"); thumb.alt = `Line ${r.i + 1}`; thumb.src = r.crop.toDataURL();
+    const txt = document.createElement("div"); txt.className = "txt";
+    if (r.junk) { txt.textContent = "(skipped: no writing here)"; txt.classList.add("empty"); }
+    else if (r.html) { txt.innerHTML = r.html; const raw = document.createElement("div"); raw.className = "raw"; raw.textContent = "as read: " + r.res.text; row.append(thumb, txt, raw); list.append(row); return; }
+    else txt.textContent = r.res.text;
+    row.append(thumb, txt); list.append(row);
+  });
+  status.textContent = `${kept.length} lines read` + (rows.length > kept.length ? `, ${rows.length - kept.length} skipped` : "")
+    + ` in ${Math.round(performance.now() - t0)} ms` + (L.theta ? `, page straightened by ${L.theta.toFixed(1)}°` : "") + (L.rule ? ", ruled lines ignored" : "");
+  if (texts.length) {
+    $("clean").textContent = texts.join("\n");
+    $("copyAll").style.display = ""; $("copyAll").onclick = () => navigator.clipboard.writeText(texts.join("\n"));
+  }
+}
+
+// reading options: re-read the same page when they change
+const rescan = () => { if (lastPage && session) scanPage(lastPage); };
+$("clean-on").onchange = rescan; $("suggest").onchange = rescan;
+$("erase").onchange = e => { ERASE_RULES = e.target.checked; rescan(); };
+$("gap").oninput = e => { GAP32 = +e.target.value; $("gapv").textContent = e.target.value; };
+$("gap").onchange = rescan;
+
+// ------------------------------------------------------------------ single-line drawing pad
+const pad = $("pad"), ctx = pad.getContext("2d", { willReadFrequently: true });
+function sizeCanvas() {
+  const r = pad.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  pad.width = Math.round(r.width * dpr); pad.height = Math.round(r.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); clearPad();
+}
+function clearPad() { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, pad.width, pad.height); ctx.lineWidth = 4; ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#111"; }
+let drawing = false, drewAnything = false;
+const pos = e => { const r = pad.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+pad.addEventListener("pointerdown", e => { drawing = true; drewAnything = true; pad.setPointerCapture(e.pointerId); const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + .01, y); ctx.stroke(); });
+pad.addEventListener("pointermove", e => { if (!drawing) return; const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke(); });
+["pointerup", "pointercancel"].forEach(t => pad.addEventListener(t, () => { drawing = false; }));
+$("clear").onclick = () => { drewAnything = false; clearPad(); $("result").textContent = ""; $("timing").textContent = ""; $("preview").style.display = "none"; };
+window.addEventListener("resize", () => { if (!drewAnything) sizeCanvas(); });
+
+async function readSingle(source, sw, sh) {
+  if (!session) return;
+  const res = await recogniseSource(source, sw, sh);
+  if (!res) { $("result").textContent = ""; $("timing").textContent = "No ink found."; return; }
+  $("result").textContent = res.text;
+  $("timing").textContent = `${Math.round(res.ms)} ms in-browser inference`;
+  const p = $("preview"); p.src = res.dataUrl; p.style.display = "block"; p.style.height = IMG_H * 3 + "px";
+}
+$("read").onclick = () => readSingle(pad, pad.width, pad.height);
+const fromFile = (input, handler) => input.onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image(); img.onload = () => handler(img); img.src = URL.createObjectURL(f); input.value = "";
+};
+fromFile($("file"), img => readSingle(img, img.naturalWidth, img.naturalHeight));
+fromFile($("pagefile"), img => { if (!session) { $("pageStatus").textContent = "Model is still loading…"; return; } scanPage(img); });
+
+// ------------------------------------------------------------------ built-in samples
+const loadImg = url => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+const norm = t => t.normalize("NFC").replace(/\s+/g, " ").trim();
+function cer(a, b) {   // character error rate by edit distance
+  const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return n ? d[m][n] / n : 0;
+}
+let SAMPLES = null;
+async function loadSamples() {
+  try { SAMPLES = await (await fetch("samples/samples.json")).json(); } catch (_) { return; }
+  SAMPLES.lines.forEach((l, i) => {
+    const b = document.createElement("button"); b.className = "chip"; b.style.marginRight = "6px";
+    b.textContent = (l.lang === "hi" ? "Hindi " : "Punjabi ") + (i + 1);
+    b.onclick = async () => {
+      if (!session) return;
+      const img = await loadImg("samples/" + l.file);
+      await readSingle(img, img.naturalWidth, img.naturalHeight);
+      const got = norm($("result").textContent), want = norm(l.text);
+      $("truth").innerHTML = `Sample answer: <b>${want}</b> (${got === want ? "exact match" : "edit rate " + (cer(got, want) * 100).toFixed(0) + "%"}). Synthetic sample, not real handwriting.`;
+    };
+    $("lineChips").append(b);
+  });
+  document.querySelectorAll("[data-page]").forEach(b => b.onclick = async () => {
+    if (!session) { $("pageStatus").textContent = "Model is still loading…"; return; }
+    const img = await loadImg("samples/" + b.dataset.page);
+    await scanPage(img);
+    const meta = SAMPLES.pages.find(p => p.file === b.dataset.page);
+    if (meta) document.querySelectorAll("#lines .line").forEach((row, i) => {
+      if (!meta.texts[i]) return;
+      const got = norm(row.querySelector(".txt").textContent), want = norm(meta.texts[i]);
+      const t = document.createElement("div"); t.className = "truth";
+      t.innerHTML = `Sample answer: <b>${want}</b> ${got === want ? "✓" : "(edit rate " + (cer(got, want) * 100).toFixed(0) + "%)"}`;
+      row.append(t);
+    });
+  });
+}
+$("clear").addEventListener("click", () => { $("truth").textContent = ""; });
+fromFile($("file"), img => { $("truth").textContent = ""; readSingle(img, img.naturalWidth, img.naturalHeight); });
+
+window.__htr = { segmentLines, grayOf };
+
+(async () => {
+  sizeCanvas();
+  try {
+    const meta = await (await fetch(CHARSET_URL)).json();
+    chars = meta.chars; if (meta.img_h) IMG_H = meta.img_h;
+    if (meta.arch === "v4") {
+      $("b-params").textContent = "6.0M params"; $("b-size").textContent = "6 MB int8 ONNX";
+      $("honest").textContent = "Honest limits: on real handwritten Hindi words (IIIT-HW-Hindi, held-out validation set) this model has about 7.9% character error rate; on synthetic lines it is under 1%. Punjabi has no real handwriting in training, so Punjabi handwriting is weaker. Draw or upload your own and see.";
+    }
+    let lastErr = null;
+    for (const url of [MODEL_URL, FALLBACK_URL]) {
+      try { session = await ort.InferenceSession.create(url, { executionProviders: ["wasm"] }); $("status").textContent = `Ready (${url})`; break; } catch (e) { lastErr = e; console.error(url, e); }
+    }
+    if (!session) $("status").textContent = "Could not load the model: " + (lastErr && lastErr.message ? lastErr.message : "files missing. Run export_onnx.py first.");
+    loadSamples();
+  } catch (err) { $("status").textContent = "Could not load charset.json"; }
+})();
+</script>
+</body>
+</html>
